@@ -98,6 +98,7 @@ module vdp_vram_interface (
 	output		[3:0]	vram_wdata_mask,
 	input		[31:0]	vram_rdata,
 	input				vram_rdata_en,
+	input				hold_guard,
 	input				pre_vram_refresh,
 	output				vram_refresh
 );
@@ -135,7 +136,7 @@ module vdp_vram_interface (
 	reg					ff_vram_refresh_pulse;
 	wire				w_vram_refresh;
 
-	assign w_vram_refresh		= pre_vram_refresh | ff_vram_refresh;
+	assign w_vram_refresh		= pre_vram_refresh | ff_vram_refresh | hold_guard;
 	assign is_access_timming_a	= (h_count == c_timming_a) ? 1'b1 : 1'b0;	//	g123m, g4567, sprite, vdp-command
 	assign is_access_timming_b	= (h_count == c_timming_b) ? 1'b1 : 1'b0;	//	cpu, vdp-command
 

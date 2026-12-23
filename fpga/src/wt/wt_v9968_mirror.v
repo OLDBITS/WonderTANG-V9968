@@ -63,11 +63,11 @@ module wt_v9968_mirror (
 	reg				ff_reset3_n0 = 1'b0;	/* synthesis syn_preserve = 1 */
 	reg				ff_reset3_n1 = 1'b0;	/* synthesis syn_preserve = 1 */
 	reg				ff_reset3_n2 = 1'b0;	/* synthesis syn_preserve = 1 */
-	wire			clk85m;				//	85.5MHz
-	wire			clk85m_n;			//	85.5MHz (180deg phase shift)
-	wire			clk42m;				//	42.75MHz
-	wire			clk143m;			//	142.5MHz (HDMI serializer)
-	wire			clk28m;				//	28.5MHz (HDMI pixel clock)
+	wire			clk85m;				//	86.4MHz
+	wire			clk85m_n;			//	86.4MHz (180deg phase shift)
+	wire			clk42m;				//	43.2MHz
+	wire			clk143m;			//	144MHz (HDMI serializer)
+	wire			clk28m;				//	42.624MHz (HDMI pixel clock)
 	wire			pll_lock;
 	wire			slot_reset_n;
 	wire			reset_n;
@@ -108,6 +108,37 @@ module wt_v9968_mirror (
 	wire			w_slot_vdp_wait;
 	wire			w_sdram_init_busy;
 	wire			w_int_n;
+	wire			w_mon_inta;
+	wire			w_mon_st_valid;
+	wire	[7:0]	w_mon_st_data;
+	wire			w_intr_frame;
+	wire			w_line_end;
+	wire			w_interlace;
+	wire			w_hdmi_locked;
+	wire	[3:0]	w_status_pointer;
+	wire	[7:0]	w_line_hold;
+	wire	[1:0]	w_sync_state;
+	wire			w_line_park;
+	wire			w_line_parked;
+	wire	[9:0]	w_sync_v_count;
+
+	// --------------------------------------------------------------------
+	//	Power on in mode 2. S2 steps through the modes, RESET keeps the mode.
+	//	0: no sync  1: sync, HDMI corrected by a whole blank line, rarely
+	//	2: sync, HDMI corrected by a few pixels of one blank line  3: as 2, no scanline
+	// --------------------------------------------------------------------
+	wire	[1:0]	ff_mode;		// clk28m, changes only with S2
+	// clk85m side: the loop restarts whenever the mode changes
+	reg		[1:0]	ff_mode_a = 2'd2, ff_mode_b = 2'd2, ff_mode_c = 2'd2;
+	reg				ff_sync_en = 1'b0;
+	reg				ff_scanline = 1'b1;
+	always @( posedge clk85m ) begin
+		ff_mode_a  <= ff_mode;
+		ff_mode_b  <= ff_mode_a;
+		if( ff_mode_b == ff_mode_a ) ff_mode_c <= ff_mode_b;
+		ff_sync_en <= ( ff_mode_c == ff_mode_b ) && ff_mode_c != 2'd0;
+		ff_scanline <= ff_mode_c != 2'd3;
+	end
 
 	// --------------------------------------------------------------------
 	//	Mirror: idle levels, never change (1.01c convention, same as v84)
@@ -172,7 +203,32 @@ module wt_v9968_mirror (
 		.bus_ready			( w_bus_ready				),
 		.bus_wdata			( w_bus_wdata				),
 		.bus_rdata_en		( w_bus_rdata_en			),
-		.bus_vdp_write_done	( w_bus_vdp_write_done		)
+		.bus_vdp_write_done	( w_bus_vdp_write_done		),
+		.mon_inta			( w_mon_inta				),
+		.mon_st_valid		( w_mon_st_valid			),
+		.mon_st_data		( w_mon_st_data				)
+	);
+
+	// --------------------------------------------------------------------
+	//	Frame sync with the internal VDP (listen only)
+	// --------------------------------------------------------------------
+	wt_frame_sync u_frame_sync (
+		.clk				( clk85m					),
+		.reset_n			( reset_n3					),
+		.enable				( ff_sync_en				),
+		.mode				( 2'd1						),
+		.v_count			( w_sync_v_count			),
+		.line_park			( w_line_park				),
+		.line_parked		( w_line_parked				),
+		.intr_frame			( w_intr_frame				),
+		.line_end			( w_line_end				),
+		.interlace			( w_interlace				),
+		.inta				( w_mon_inta				),
+		.st_valid			( w_mon_st_valid			),
+		.st_data			( w_mon_st_data				),
+		.st_reg				( w_status_pointer			),
+		.line_hold			( w_line_hold				),
+		.state				( w_sync_state				)
 	);
 
 	// --------------------------------------------------------------------
@@ -253,6 +309,15 @@ module wt_v9968_mirror (
 		.ext_cmd_fill_span	( w_geo_cmd_fill_span		),
 		.ext_cmd_ce			( w_geo_cmd_ce				),
 		.force_highspeed	( 1'b1						),
+		.scanline			( ff_scanline				),
+		.line_hold			( w_line_hold				),
+		.line_end			( w_line_end				),
+		.line_park			( w_line_park				),
+		.line_parked		( w_line_parked				),
+		.sync_v_count		( w_sync_v_count			),
+		.intr_frame			( w_intr_frame				),
+		.reg_status_pointer	( w_status_pointer			),
+		.interlace_on		( w_interlace				),
 		.button				( button					),
 		.pulse0				(							),
 		.pulse1				(							),
@@ -267,14 +332,17 @@ module wt_v9968_mirror (
 	assign w_sdram_address[22]	= 1'b0;
 
 	// --------------------------------------------------------------------
-	//	HDMI (silent: this board has no I2S input)
+	//	DVI on the HDMI connector, 800x480 as Trinity: no data packets, no sound
 	// --------------------------------------------------------------------
 	hdmi_converter u_hdmi_converter (
 		.reset_n			( slot_reset_n & pll_lock		),
 		.clk42m				( clk42m					),
 		.clk28m				( clk28m					),
 		.video_de			( w_video_de				),
+		.video_hs			( w_video_hs				),
 		.video_vs			( w_video_vs				),
+		.half_line			( w_interlace & ff_sync_en	),
+		.fine				( ff_mode[1]				),
 		.video_r			( w_video_r					),
 		.video_g			( w_video_g					),
 		.video_b			( w_video_b					),
@@ -284,16 +352,38 @@ module wt_v9968_mirror (
 		.display_r			( w_hdmi_r					),
 		.display_g			( w_hdmi_g					),
 		.display_b			( w_hdmi_b					),
-		.locked				(							),
+		.locked				( w_hdmi_locked				),
 		.overflow			(							),
 		.underflow			(							),
 		.input_error		(							)
 	);
 
+	// --------------------------------------------------------------------
+	//	Marker, on for 5 seconds after S2: digit = mode, square = sync state, then what happened the
+	//	last time a sync mode (1 to 3) was on: digit = HDMI interruptions (3: 3 or more), square = best state
+	//	red: no source, yellow: source seen, green: locked, blue: locked by status only
+	// --------------------------------------------------------------------
+	wire	[7:0]	w_tx_r, w_tx_g, w_tx_b;
+	wt_diag u_diag (
+		.clk28m				( clk28m					),
+		.button				( button[1]					),
+		.sync_state			( w_sync_state				),
+		.hdmi_locked		( w_hdmi_locked				),
+		.mode				( ff_mode					),
+		.in_de				( w_hdmi_de					),
+		.in_vs				( w_hdmi_vs					),
+		.in_r				( w_hdmi_r					),
+		.in_g				( w_hdmi_g					),
+		.in_b				( w_hdmi_b					),
+		.out_r				( w_tx_r					),
+		.out_g				( w_tx_g					),
+		.out_b				( w_tx_b					)
+	);
+
 	hdmi_tx #(
 		.DEVICE_FAMILY		( ""						),
-		.CLOCK_FREQUENCY	( 28.5						),		//	Input clock frequency (MHz)
-		.ENCODE_MODE		( "HDMI"					),		//	HDMI
+		.CLOCK_FREQUENCY	( 42.624					),		//	Input clock frequency (MHz)
+		.ENCODE_MODE		( "DVI"						),		//	DVI, as Trinity
 		.USE_EXTCONTROL		( "OFF"						),		//	Generate HDMI preamble/guardband from active
 		.SYNC_POLARITY		( "NEGATIVE"				),		//	Invert HSYNC/VSYNC to send
 		.SCANMODE			( "AUTO"					),		//	Displays decides
@@ -305,20 +395,20 @@ module wt_v9968_mirror (
 		.CONTENTTYPE		( "GRAPHICS"				),		//	for PC use(IT Content)
 		.REPETITION			( 0							),		//	Pixel Repetition Factor (0-9)
 		.VIDEO_CODE			( 0							),		//	Video Information Codes (1-59, 0=No data)
-		.USE_AUDIO_PACKET	( "ON"						),		//	Use Audio sample packet
+		.USE_AUDIO_PACKET	( "OFF"						),		//	no packets in DVI
 		.AUDIO_FREQUENCY	( 48.0						),		//	Audio sampling frequency (KHz)
 		.PCMFIFO_DEPTH		( 8							),		//	Sample data fifo depth : 8=256word(35sample)
 		.CATEGORY_CODE		( 8'h00						)
 	) u_hdmi_tx (
 		.reset				( ~reset_n2					),		//	active high
-		.clk				( clk28m					),		//	28.5MHz pixel clock
-		.clk_x5				( clk143m					),		//	142.5MHz = 5 * 28.5MHz
+		.clk				( clk28m					),		//	42.624MHz pixel clock
+		.clk_x5				( clk143m					),		//	213.12MHz = 5 * 42.624MHz
 		.cc_swap			( 							),		//	Type-C AltMode swap option
 		.control			( 4'd0						),		//	HDMI control from video_syncgen
 		.active				( w_hdmi_de					),		//	Pixel data active
-		.r_data				( w_hdmi_r					),		//	R
-		.g_data				( w_hdmi_g					),		//	G
-		.b_data				( w_hdmi_b					),		//	B
+		.r_data				( w_tx_r					),		//	R
+		.g_data				( w_tx_g					),		//	G
+		.b_data				( w_tx_b					),		//	B
 		.hsync				( w_hdmi_hs					),		//	Horizontal sync
 		.vsync				( w_hdmi_vs					),		//	Vertical sync
 		.pcm_fs				( 1'b0						),		//	sound
@@ -334,10 +424,10 @@ module wt_v9968_mirror (
 	//	SDRAM
 	// --------------------------------------------------------------------
 	ip_sdram #(
-		.FREQ				( 85_500_000				)		//	Hz
+		.FREQ				( 86_400_000				)		//	Hz
 	) u_sdram (
 		.reset_n			( reset_n					),
-		.clk				( clk85m					),		//	85.5MHz
+		.clk				( clk85m					),		//	86.4MHz
 		.clk_sdram			( clk85m_n					),
 		.sdram_init_busy	( w_sdram_init_busy			),
 		.bus_address		( w_sdram_address			),

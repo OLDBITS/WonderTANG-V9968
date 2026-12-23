@@ -59,6 +59,12 @@ module vdp_timing_control_ssg (
 	input				reset_n,
 	input				clk,					//	85.90908MHz
 
+	input		[7:0]	line_hold,				//	WonderTANG: idle clocks added to each full line
+	output				line_end,				//	pulse: end of a full line
+	input				line_park,				//	WonderTANG: repeat the blank line 520/521
+	output reg			hold_guard,				//	WonderTANG: no CPU/command access may be pending when the counters stop
+	output				line_parked,			//	pulse: it was repeated
+
 	output		[11:0]	h_count,
 	output		[ 9:0]	v_count,
 
@@ -151,6 +157,26 @@ module vdp_timing_control_ssg (
 	reg					ff_vsync;
 	reg					ff_clear_line_interrupt;
 	reg					ff_intr_line;
+	//	WonderTANG: both counters stop at half_count 5470 (sub phase 14: no VRAM slot, no
+	//	fetch, no line event) so the line gets longer and the 16-clock phase is kept.
+	localparam			c_hold_pos				= 13'd5470;
+	reg			[7:0]	ff_hold;
+	wire				w_hold;
+
+	always @( posedge clk ) begin
+		if( !reset_n || ff_half_count != c_hold_pos ) begin
+			ff_hold <= line_hold;
+		end
+		else if( w_hold ) begin
+			ff_hold <= ff_hold - 8'd1;
+		end
+	end
+
+	assign w_hold		= (ff_half_count == c_hold_pos) && (ff_hold != 8'd0);
+	assign line_end		= w_h_count_end && ff_v_count[0];
+	always @( posedge clk ) hold_guard <= reset_n && ff_half_count >= 13'd5459 && ff_half_count <= c_hold_pos;
+	assign line_parked	= w_h_count_end && line_park && ff_v_count == 10'd521;	// blank at 60 and 50Hz
+
 	assign w_half_line_shift	= ff_field & (reg_interlace_mode | reg_flat_interlace_mode);
 
 	// --------------------------------------------------------------------
@@ -172,7 +198,7 @@ module vdp_timing_control_ssg (
 		else if( w_h_count_end ) begin
 			ff_h_count <= 12'd0;
 		end
-		else begin
+		else if( !w_hold ) begin
 			ff_h_count <= ff_h_count + 12'd1;
 		end
 	end
@@ -184,7 +210,7 @@ module vdp_timing_control_ssg (
 		else if( (ff_v_count[0] == 1'b1) && w_h_count_end ) begin
 			ff_half_count <= 13'd0;
 		end
-		else begin
+		else if( !w_hold ) begin
 			ff_half_count <= ff_half_count + 13'd1;
 		end
 	end
@@ -243,6 +269,10 @@ module vdp_timing_control_ssg (
 			if( w_v_count_end ) begin
 				ff_v_count			<= 10'd0;
 				ff_v_count_clone	<= 10'd0;
+			end
+			else if( line_parked ) begin
+				ff_v_count			<= 10'd520;
+				ff_v_count_clone	<= 10'd520;
 			end
 			else begin
 				ff_v_count			<= ff_v_count + 10'd1;	

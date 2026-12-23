@@ -91,12 +91,23 @@ module vdp (
 
 	// Force Highspeed Mode
 	input				force_highspeed,
+	input				scanline,			// WonderTANG: 1 = scanline effect
 
 	input				ext_cmd_wr,			//	geo3d: external command register write
 	input		[5:0]	ext_cmd_num,
 	input		[7:0]	ext_cmd_data,
 	input				ext_cmd_fill_span,
 	output				ext_cmd_ce,			//	geo3d: S#2 CE
+
+	// WonderTANG frame sync
+	input		[7:0]	line_hold,
+	output				line_end,
+	input				line_park,
+	output				line_parked,
+	output		[9:0]	sync_v_count,
+	output				intr_frame,
+	output		[3:0]	reg_status_pointer,
+	output				interlace_on,
 
 	// debug pulse
 	input		[ 1:0]	button,
@@ -201,6 +212,7 @@ module vdp (
 	wire				w_status_vsync;
 	wire				w_status_transfer_ready;
 	wire				w_color_write_hold;
+	wire				w_hold_guard;
 	wire		[7:0]	w_status_color;
 	wire		[8:0]	w_status_border_position;
 
@@ -349,6 +361,7 @@ module vdp (
 		.reg_sprite_bank							( reg_sprite_bank							),
 		.reg_command_src_bank						( reg_command_src_bank						),
 		.reg_command_dst_bank						( reg_command_dst_bank						),
+		.reg_status_pointer							( reg_status_pointer						),
 		.button										( button									),
 		.pulse0										( pulse0									),
 		.pulse1										( pulse1									),
@@ -363,9 +376,18 @@ module vdp (
 	// --------------------------------------------------------------------
 	//	Timing control
 	// --------------------------------------------------------------------
+	assign intr_frame	= w_intr_frame;
+	assign interlace_on	= reg_interlace_mode;
+	assign sync_v_count	= w_v_count;
+
 	vdp_timing_control u_timing_control (
 		.reset_n									( reset_n									),
 		.clk										( clk										),
+		.line_hold									( line_hold									),
+		.line_end									( line_end									),
+		.line_park									( line_park									),
+		.line_parked								( line_parked								),
+		.hold_guard									( w_hold_guard								),
 		.h_count									( w_h_count									),
 		.v_count									( w_v_count									),
 		.screen_pos_x								( w_screen_pos_x							),
@@ -554,6 +576,7 @@ module vdp (
 		.vram_rdata									( vram_rdata								),
 		.vram_rdata_en								( vram_rdata_en								),
 		.pre_vram_refresh							( w_pre_vram_refresh						),
+		.hold_guard									( w_hold_guard								),
 		.vram_refresh								( vram_refresh								)
 	);
 
@@ -617,7 +640,7 @@ module vdp (
 		.reset_n									( reset_n									),
 		.h_count									( w_h_count									),
 		.v_count									( w_v_count									),
-		.has_scanline								( 1'b1										),
+		.has_scanline								( scanline									),
 		.field										( w_status_field							),
 		.vdp_r										( w_upscan_r								),
 		.vdp_g										( w_upscan_g								),

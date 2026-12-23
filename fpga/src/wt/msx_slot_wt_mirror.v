@@ -69,7 +69,7 @@
 // but the returned byte is discarded here.
 module msx_slot_wt_mirror #(
 	parameter [7:0]	IO_BASE		= 8'h98,
-	parameter		WAIT_LIMIT	= 2047			// clk cycles: 24us at 85.5MHz
+	parameter		WAIT_LIMIT	= 2047			// clk cycles: 24us at 86.4MHz
 ) (
 	input			clk,
 	input			initial_busy,
@@ -89,7 +89,11 @@ module msx_slot_wt_mirror #(
 	input			bus_ready,
 	output	[7:0]	bus_wdata,
 	input			bus_rdata_en,
-	input			bus_vdp_write_done
+	input			bus_vdp_write_done,
+	//	What the internal VDP does (listen only)
+	output			mon_inta,				// interrupt acknowledge cycle, pulse
+	output			mon_st_valid,			// IN (base+1) has just finished, pulse
+	output	[7:0]	mon_st_data				// byte the internal VDP answered
 );
 	localparam		BIT_RESET		= 4;		// buffer with RESET and IORQ
 	localparam		BIT_IOREQ		= 1;
@@ -279,6 +283,57 @@ module msx_slot_wt_mirror #(
 			if( w_done || ff_wait_count == WAIT_LIMIT ) ff_wait <= 1'b0;
 		end
 	end
+
+	// --------------------------------------------------------------------
+	//	Monitor. The byte is taken from a short history, about 45ns before the
+	//	end of /RD, because the internal VDP releases the bus right after it.
+	// --------------------------------------------------------------------
+	reg		[7:0]	ff_hist0, ff_hist1, ff_hist2, ff_hist3, ff_hist4, ff_hist5, ff_hist6;
+	reg				ff_rd_n_d		= 1'b1;
+	reg				ff_st_cycle		= 1'b0;
+	reg				ff_mon_valid	= 1'b0;
+	reg		[7:0]	ff_mon_data		= 8'd0;
+	reg		[3:0]	ff_inta_count	= 4'd0;
+	reg				ff_mon_inta		= 1'b0;
+
+	always @( posedge clk ) begin
+		ff_hist0 <= p_slot_data;
+		ff_hist1 <= ff_hist0;
+		ff_hist2 <= ff_hist1;
+		ff_hist3 <= ff_hist2;
+		ff_hist4 <= ff_hist3;
+		ff_hist5 <= ff_hist4;
+		ff_hist6 <= ff_hist5;
+		ff_rd_n_d		<= w_slot_rd_n;
+		ff_mon_valid	<= 1'b0;
+		if( !w_slot_reset_n ) begin
+			ff_st_cycle	<= 1'b0;
+		end
+		else if( w_claim ) begin
+			ff_st_cycle	<= ff_iorq_rd_pre && w_slot_address[2:0] == 3'd1;
+		end
+		else if( w_slot_rd_n && !ff_rd_n_d ) begin
+			ff_mon_valid	<= ff_st_cycle;
+			ff_mon_data		<= ff_hist6;
+			ff_st_cycle		<= 1'b0;
+		end
+	end
+
+	//	/IORQ low with /RD and /WR high for 8 clocks: only the acknowledge does that.
+	always @( posedge clk ) begin
+		ff_mon_inta <= 1'b0;
+		if( !w_slot_reset_n || ff_state != 3'd0 || w_slot_ioreq_n || !w_slot_rd_n || !w_slot_wr_n ) begin
+			ff_inta_count <= 4'd0;
+		end
+		else if( ff_inta_count != 4'd9 ) begin
+			ff_inta_count	<= ff_inta_count + 4'd1;
+			ff_mon_inta		<= (ff_inta_count == 4'd8);
+		end
+	end
+
+	assign mon_inta		= ff_mon_inta;
+	assign mon_st_valid	= ff_mon_valid;
+	assign mon_st_data	= ff_mon_data;
 
 	assign p_slot_wait	= ff_wait;
 	assign bus_ioreq	= ff_ioreq;

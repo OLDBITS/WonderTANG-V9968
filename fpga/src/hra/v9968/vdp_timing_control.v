@@ -57,6 +57,11 @@
 module vdp_timing_control (
 	input				reset_n,
 	input				clk,					//	42.95454MHz
+	input		[7:0]	line_hold,
+	output				line_end,
+	input				line_park,
+	output				hold_guard,
+	output				line_parked,
 
 	output		[11:0]	h_count,
 	output		[ 9:0]	v_count,
@@ -164,6 +169,11 @@ module vdp_timing_control (
 	vdp_timing_control_ssg u_ssg (
 		.reset_n									( reset_n									),
 		.clk										( clk										),
+		.line_hold									( line_hold									),
+		.line_end									( line_end									),
+		.line_park									( line_park									),
+		.hold_guard									( hold_guard								),
+		.line_parked								( line_parked								),
 		.h_count									( h_count									),
 		.v_count									( v_count									),
 		.screen_pos_x								( w_screen_pos_x							),

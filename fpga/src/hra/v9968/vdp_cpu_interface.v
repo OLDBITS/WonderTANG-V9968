@@ -161,6 +161,8 @@ module vdp_cpu_interface (
 	output	[3:0]		reg_command_src_bank,
 	output	[3:0]		reg_command_dst_bank,
 
+	output	[3:0]		reg_status_pointer,			//	WonderTANG: R#15
+
 	input	[1:0]		button,
 	output				pulse0,
 	output				pulse1,
@@ -284,6 +286,8 @@ module vdp_cpu_interface (
 			ff_force_page2 <= !ff_force_page2;
 		end
 	end
+
+	assign reg_status_pointer = ff_status_register_pointer;
 
 	assign pulse0		= 1'b0;										// red
 	assign pulse1		= ff_vram_valid;							// green
