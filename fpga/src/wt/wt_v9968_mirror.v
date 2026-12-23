@@ -1,0 +1,362 @@
+// -----------------------------------------------------------------------------
+//	tangnano20k_vdp_cartridge.v
+//	Copyright (C)2025 Takayuki Hara (HRA!)
+//	
+//	 Permission is hereby granted, free of charge, to any person obtaining a 
+//	copy of this software and associated documentation files (the "Software"), 
+//	to deal in the Software without restriction, including without limitation 
+//	the rights to use, copy, modify, merge, publish, distribute, sublicense, 
+//	and/or sell copies of the Software, and to permit persons to whom the 
+//	Software is furnished to do so, subject to the following conditions:
+//	
+//	The above copyright notice and this permission notice shall be included in 
+//	all copies or substantial portions of the Software.
+//	
+//	The Software is provided "as is", without warranty of any kind, express or 
+//	implied, including but not limited to the warranties of merchantability, 
+//	fitness for a particular purpose and noninfringement. In no event shall the 
+//	authors or copyright holders be liable for any claim, damages or other 
+//	liability, whether in an action of contract, tort or otherwise, arising 
+//	from, out of or in connection with the Software or the use or other dealings 
+//	in the Software.
+// -----------------------------------------------------------------------------
+
+// WonderTANG MIRROR top: V9968 listening at 98h.
+// Derived from tangnano20k_vdp_cartridge.v (HRA!). Board signals and pins from
+// WonderTANG Trinity v84. The MSX data bus is INPUT ONLY and /INT, DATA_DIR and
+// BUSDIR are tied to their idle levels: the internal VDP answers the MSX.
+
+module wt_v9968_mirror (
+	input			clk27m,			//	PIN04
+	input			slot_rd_n,		//	PIN15
+	input			slot_wr_n,		//	PIN16
+	output			slot_wait,		//	PIN42  1: WAIT
+	output			slot_intr,		//	PIN73  1: idle (never asserted)
+	output			slot_data_dir,	//	PIN52  1: MSX -> board (always)
+	output			slot_busdir_n,	//	PIN74  1: idle (always)
+	input	[7:0]	slot_d,			//	listen only
+	output	[2:0]	buf_cs,			//	PIN19, 17, 20
+	input	[7:0]	buf_d,
+	input	[1:0]	button,			//	PIN87, 88
+
+	//	HDMI
+	output			tmds_clk_p,		//	(PIN33/34)
+	output	[2:0]	tmds_d_p,		//	(PIN39/40), (PIN37/38), (PIN35/36)
+
+	output			O_sdram_clk,
+	output			O_sdram_cke,
+	output			O_sdram_cs_n,	// chip select
+	output			O_sdram_ras_n,	// row address select
+	output			O_sdram_cas_n,	// columns address select
+	output			O_sdram_wen_n,	// write enable
+	inout	[31:0]	IO_sdram_dq,	// 32 bit bidirectional data bus
+	output	[10:0]	O_sdram_addr,	// 11 bit multiplexed address bus
+	output	[ 1:0]	O_sdram_ba,		// two banks
+	output	[ 3:0]	O_sdram_dqm		// data mask
+);
+	reg				ff_reset_n0 = 1'b0;		/* synthesis syn_preserve = 1 */
+	reg				ff_reset_n1 = 1'b0;		/* synthesis syn_preserve = 1 */
+	reg				ff_reset_n2 = 1'b0;		/* synthesis syn_preserve = 1 */
+	reg				ff_reset2_n0 = 1'b0;	/* synthesis syn_preserve = 1 */
+	reg				ff_reset2_n1 = 1'b0;	/* synthesis syn_preserve = 1 */
+	reg				ff_reset2_n2 = 1'b0;	/* synthesis syn_preserve = 1 */
+	reg				ff_reset3_n0 = 1'b0;	/* synthesis syn_preserve = 1 */
+	reg				ff_reset3_n1 = 1'b0;	/* synthesis syn_preserve = 1 */
+	reg				ff_reset3_n2 = 1'b0;	/* synthesis syn_preserve = 1 */
+	wire			clk85m;				//	85.5MHz
+	wire			clk85m_n;			//	85.5MHz (180deg phase shift)
+	wire			clk42m;				//	42.75MHz
+	wire			clk143m;			//	142.5MHz (HDMI serializer)
+	wire			clk28m;				//	28.5MHz (HDMI pixel clock)
+	wire			pll_lock;
+	wire			slot_reset_n;
+	wire			reset_n;
+	wire			reset_n2;
+	wire			reset_n3;
+	wire	[22:2]	w_sdram_address;
+	wire			w_sdram_write;
+	wire			w_sdram_valid;
+	wire			w_sdram_refresh;
+	wire	[31:0]	w_sdram_wdata;
+	wire	[3:0]	w_sdram_wdata_mask;
+	wire	[31:0]	w_sdram_rdata;
+	wire			w_sdram_rdata_en;
+	wire			w_video_de;
+	wire			w_video_hs;
+	wire			w_video_vs;
+	wire	[7:0]	w_video_r;
+	wire	[7:0]	w_video_g;
+	wire	[7:0]	w_video_b;
+	wire			w_hdmi_de;
+	wire			w_hdmi_hs;
+	wire			w_hdmi_vs;
+	wire	[7:0]	w_hdmi_r;
+	wire	[7:0]	w_hdmi_g;
+	wire	[7:0]	w_hdmi_b;
+	wire	[2:0]	w_bus_address;
+	wire			w_bus_ioreq;
+	wire			w_bus_write;
+	wire			w_bus_valid;
+	wire			w_bus_ready;
+	wire	[7:0]	w_bus_wdata;
+	wire			w_bus_rdata_en;
+	wire			w_bus_vdp_hit;
+	wire			w_bus_vdp_ready;
+	wire	[7:0]	w_bus_vdp_rdata;
+	wire			w_bus_vdp_rdata_en;
+	wire			w_bus_vdp_write_done;
+	wire			w_slot_vdp_wait;
+	wire			w_sdram_init_busy;
+	wire			w_int_n;
+
+	// --------------------------------------------------------------------
+	//	Mirror: idle levels, never change (1.01c convention, same as v84)
+	// --------------------------------------------------------------------
+	assign slot_intr		= 1'b1;
+	assign slot_data_dir	= 1'b1;
+	assign slot_busdir_n	= 1'b1;
+	assign slot_wait		= w_sdram_init_busy | w_slot_vdp_wait;
+
+	//	The SDRAM controller stays busy until both PLLs are locked, so the MSX
+	//	is held in WAIT until the V9968 can accept the first BIOS access.
+	wire			w_reset_in	= slot_reset_n & pll_lock;
+
+	always @( posedge clk85m ) begin
+		ff_reset_n0		<= w_reset_in;
+		ff_reset_n1		<= ff_reset_n0;
+		ff_reset_n2		<= ff_reset_n1;
+	end
+
+	always @( posedge clk28m ) begin
+		ff_reset2_n0	<= w_reset_in;
+		ff_reset2_n1	<= ff_reset2_n0;
+		ff_reset2_n2	<= ff_reset2_n1;
+	end
+
+	always @( posedge clk85m ) begin
+		ff_reset3_n0	<= w_reset_in;
+		ff_reset3_n1	<= ff_reset3_n0;
+		ff_reset3_n2	<= ff_reset3_n1;
+	end
+
+	assign reset_n	= ff_reset_n2;
+	assign reset_n2	= ff_reset2_n2;
+	assign reset_n3	= ff_reset3_n2;
+
+	wt_clocks u_clocks (
+		.clk27m				( clk27m					),
+		.clk85m				( clk85m					),
+		.clk85m_n			( clk85m_n					),
+		.clk42m				( clk42m					),
+		.clk143m			( clk143m					),
+		.clk28m				( clk28m					),
+		.lock				( pll_lock					)
+	);
+
+	msx_slot_wt_mirror #(
+		.IO_BASE			( 8'h98						)
+	) u_msx_slot (
+		.clk				( clk85m					),
+		.initial_busy		( w_sdram_init_busy			),
+		.p_slot_wr_n		( slot_wr_n					),
+		.p_slot_rd_n		( slot_rd_n					),
+		.p_slot_data		( slot_d					),
+		.p_buf_cs			( buf_cs					),
+		.p_buf_d			( buf_d						),
+		.p_slot_reset_n		( slot_reset_n				),
+		.p_slot_wait		( w_slot_vdp_wait			),
+		.bus_address		( w_bus_address				),
+		.bus_ioreq			( w_bus_ioreq				),
+		.bus_write			( w_bus_write				),
+		.bus_valid			( w_bus_valid				),
+		.bus_ready			( w_bus_ready				),
+		.bus_wdata			( w_bus_wdata				),
+		.bus_rdata_en		( w_bus_rdata_en			),
+		.bus_vdp_write_done	( w_bus_vdp_write_done		)
+	);
+
+	// --------------------------------------------------------------------
+	//	geo3d coprocessor (9Dh / 9Fh). In mirror mode the MSX cannot read it.
+	// --------------------------------------------------------------------
+	wire			w_geo_hit;
+	wire			w_geo_ready;
+	wire	[7:0]	w_geo_rdata;
+	wire			w_geo_rdata_en;
+	wire			w_geo_cmd_wr;
+	wire	[5:0]	w_geo_cmd_num;
+	wire	[7:0]	w_geo_cmd_data;
+	wire			w_geo_cmd_fill_span;
+	wire			w_geo_cmd_ce;
+	wire			w_geo_run_busy;
+
+	geo3d_bus u_geo3d (
+		.clk				( clk85m					),
+		.clk_eng			( clk42m					),
+		.reset_n			( reset_n3					),
+		.bus_address		( w_bus_address				),
+		.bus_ioreq			( w_bus_ioreq				),
+		.bus_write			( w_bus_write				),
+		.bus_valid			( w_bus_valid				),
+		.bus_wdata			( w_bus_wdata				),
+		.hit				( w_geo_hit					),
+		.bus_ready			( w_geo_ready				),
+		.bus_rdata			( w_geo_rdata				),
+		.bus_rdata_en		( w_geo_rdata_en			),
+		.cmd_wr				( w_geo_cmd_wr				),
+		.cmd_num			( w_geo_cmd_num				),
+		.cmd_data			( w_geo_cmd_data			),
+		.cmd_fill_span		( w_geo_cmd_fill_span		),
+		.cmd_ce				( w_geo_cmd_ce				),
+		.run_busy			( w_geo_run_busy			)
+	);
+
+	assign w_bus_rdata_en	= w_bus_vdp_rdata_en | w_geo_rdata_en;
+	assign w_bus_vdp_hit	= w_bus_ioreq && w_bus_address <= 3'd4;
+	assign w_bus_ready		= w_geo_hit ? w_geo_ready:
+							  w_bus_vdp_hit ? w_bus_vdp_ready: 1'b1;
+
+	// --------------------------------------------------------------------
+	//	V9968 core. Commands always run at high speed: the software polls the
+	//	internal VDP, so the mirror must never finish later than it does.
+	// --------------------------------------------------------------------
+	vdp u_v9968 (
+		.reset_n			( reset_n3					),
+		.clk				( clk85m					),
+		.initial_busy		( w_sdram_init_busy			),
+		.bus_address		( w_bus_address				),
+		.bus_ioreq			( w_bus_ioreq				),
+		.bus_write			( w_bus_write				),
+		.bus_valid			( w_bus_valid & w_bus_vdp_hit ),
+		.bus_ready			( w_bus_vdp_ready			),
+		.bus_wdata			( w_bus_wdata				),
+		.bus_rdata			( w_bus_vdp_rdata			),
+		.bus_rdata_en		( w_bus_vdp_rdata_en		),
+		.bus_write_done		( w_bus_vdp_write_done		),
+		.int_n				( w_int_n					),
+		.vram_address		( w_sdram_address[21:2]		),
+		.vram_write			( w_sdram_write				),
+		.vram_valid			( w_sdram_valid				),
+		.vram_wdata			( w_sdram_wdata				),
+		.vram_wdata_mask	( w_sdram_wdata_mask		),
+		.vram_rdata			( w_sdram_rdata				),
+		.vram_rdata_en		( w_sdram_rdata_en			),
+		.vram_refresh		( w_sdram_refresh			),
+		.display_hs			( w_video_hs				),
+		.display_vs			( w_video_vs				),
+		.display_en			( w_video_de				),
+		.display_r			( w_video_r					),
+		.display_g			( w_video_g					),
+		.display_b			( w_video_b					),
+		.ext_cmd_wr			( w_geo_cmd_wr				),
+		.ext_cmd_num		( w_geo_cmd_num				),
+		.ext_cmd_data		( w_geo_cmd_data			),
+		.ext_cmd_fill_span	( w_geo_cmd_fill_span		),
+		.ext_cmd_ce			( w_geo_cmd_ce				),
+		.force_highspeed	( 1'b1						),
+		.button				( button					),
+		.pulse0				(							),
+		.pulse1				(							),
+		.pulse2				(							),
+		.pulse3				(							),
+		.pulse4				(							),
+		.pulse5				(							),
+		.pulse6				(							),
+		.pulse7				(							)
+	);
+
+	assign w_sdram_address[22]	= 1'b0;
+
+	// --------------------------------------------------------------------
+	//	HDMI (silent: this board has no I2S input)
+	// --------------------------------------------------------------------
+	hdmi_converter u_hdmi_converter (
+		.reset_n			( slot_reset_n & pll_lock		),
+		.clk42m				( clk42m					),
+		.clk28m				( clk28m					),
+		.video_de			( w_video_de				),
+		.video_vs			( w_video_vs				),
+		.video_r			( w_video_r					),
+		.video_g			( w_video_g					),
+		.video_b			( w_video_b					),
+		.display_hs			( w_hdmi_hs					),
+		.display_vs			( w_hdmi_vs					),
+		.display_en			( w_hdmi_de					),
+		.display_r			( w_hdmi_r					),
+		.display_g			( w_hdmi_g					),
+		.display_b			( w_hdmi_b					),
+		.locked				(							),
+		.overflow			(							),
+		.underflow			(							),
+		.input_error		(							)
+	);
+
+	hdmi_tx #(
+		.DEVICE_FAMILY		( ""						),
+		.CLOCK_FREQUENCY	( 28.5						),		//	Input clock frequency (MHz)
+		.ENCODE_MODE		( "HDMI"					),		//	HDMI
+		.USE_EXTCONTROL		( "OFF"						),		//	Generate HDMI preamble/guardband from active
+		.SYNC_POLARITY		( "NEGATIVE"				),		//	Invert HSYNC/VSYNC to send
+		.SCANMODE			( "AUTO"					),		//	Displays decides
+		.PICTUREASPECT		( "NONE"					),		//	Picture aspect ratio information not present
+		.FORMATASPECT		( "AUTO"					),		//	Same as picture
+		.PICTURESCALING		( "FIT"						),		//	Picture has been scaled H and V
+		.COLORSPACE			( "RGB"						),		//	RGB888 (Fixed at Full range)
+		.YCC_DATARANGE		( "LIMITED"					),		//	Limited data range(16-235,240)
+		.CONTENTTYPE		( "GRAPHICS"				),		//	for PC use(IT Content)
+		.REPETITION			( 0							),		//	Pixel Repetition Factor (0-9)
+		.VIDEO_CODE			( 0							),		//	Video Information Codes (1-59, 0=No data)
+		.USE_AUDIO_PACKET	( "ON"						),		//	Use Audio sample packet
+		.AUDIO_FREQUENCY	( 48.0						),		//	Audio sampling frequency (KHz)
+		.PCMFIFO_DEPTH		( 8							),		//	Sample data fifo depth : 8=256word(35sample)
+		.CATEGORY_CODE		( 8'h00						)
+	) u_hdmi_tx (
+		.reset				( ~reset_n2					),		//	active high
+		.clk				( clk28m					),		//	28.5MHz pixel clock
+		.clk_x5				( clk143m					),		//	142.5MHz = 5 * 28.5MHz
+		.cc_swap			( 							),		//	Type-C AltMode swap option
+		.control			( 4'd0						),		//	HDMI control from video_syncgen
+		.active				( w_hdmi_de					),		//	Pixel data active
+		.r_data				( w_hdmi_r					),		//	R
+		.g_data				( w_hdmi_g					),		//	G
+		.b_data				( w_hdmi_b					),		//	B
+		.hsync				( w_hdmi_hs					),		//	Horizontal sync
+		.vsync				( w_hdmi_vs					),		//	Vertical sync
+		.pcm_fs				( 1'b0						),		//	sound
+		.pcm_l				( 24'd0					),		//	sound
+		.pcm_r				( 24'd0					),		//	sound
+		.data				( tmds_d_p					),		//	TMDS data
+		.data_n				( 							),		//	unused: LVDS25 output by CST
+		.clock				( tmds_clk_p				),		//	TMDS clock
+		.clock_n			( 							)		//	unused: LVDS25 output by CST
+	);
+
+	// --------------------------------------------------------------------
+	//	SDRAM
+	// --------------------------------------------------------------------
+	ip_sdram #(
+		.FREQ				( 85_500_000				)		//	Hz
+	) u_sdram (
+		.reset_n			( reset_n					),
+		.clk				( clk85m					),		//	85.5MHz
+		.clk_sdram			( clk85m_n					),
+		.sdram_init_busy	( w_sdram_init_busy			),
+		.bus_address		( w_sdram_address			),
+		.bus_valid			( w_sdram_valid				),
+		.bus_write			( w_sdram_write				),
+		.bus_refresh		( w_sdram_refresh			),
+		.bus_wdata			( w_sdram_wdata				),
+		.bus_wdata_mask		( w_sdram_wdata_mask		),
+		.bus_rdata			( w_sdram_rdata				),
+		.bus_rdata_en		( w_sdram_rdata_en			),
+		.O_sdram_clk		( O_sdram_clk				),
+		.O_sdram_cke		( O_sdram_cke				),
+		.O_sdram_cs_n		( O_sdram_cs_n				),		// chip select
+		.O_sdram_ras_n		( O_sdram_ras_n				),		// row address select
+		.O_sdram_cas_n		( O_sdram_cas_n				),		// columns address select
+		.O_sdram_wen_n		( O_sdram_wen_n				),		// write enable
+		.IO_sdram_dq		( IO_sdram_dq				),		// 32 bit bidirectional data bus
+		.O_sdram_addr		( O_sdram_addr				),		// 11 bit multiplexed address bus
+		.O_sdram_ba			( O_sdram_ba				),		// two banks
+		.O_sdram_dqm		( O_sdram_dqm				)		// data mask
+	);
+endmodule
