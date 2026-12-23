@@ -1,0 +1,31 @@
+# Attaches releases/<version>/*.fs to the GitHub Release of that version.
+# Runs on a new version tag (R04, R05...), by hand, or when this file changes.
+name: Release bitstream
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release.yml']
+    tags: ['R[0-9]*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check and attach the bitstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="$GITHUB_REF_NAME"; else v=$(ls releases | grep -E '^R[0-9]+$' | sort -V | tail -1); fi
+          f="releases/$v/WT_V9968_MIRROR_$v.fs"
+          (cd releases && grep "  $v/" SHA256SUMS | sha256sum -c -)
+          awk -v v="$v" '/^## /{p=($2==v)} p' CHANGELOG.md | tail -n +2 > "$RUNNER_TEMP/notes.md"
+          gh release view "$v" >/dev/null 2>&1 || gh release create "$v" --verify-tag --title "$v" --notes-file "$RUNNER_TEMP/notes.md"
+          if gh release view "$v" --json assets --jq '.assets[].name' | grep -qx "$(basename "$f")"; then
+            echo "$f is already attached"
+          else
+            gh release upload "$v" "$f"
+          fi
