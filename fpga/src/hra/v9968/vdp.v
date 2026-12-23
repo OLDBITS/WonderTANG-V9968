@@ -92,6 +92,7 @@ module vdp (
 	// Force Highspeed Mode
 	input				force_highspeed,
 	input				scanline,			// WonderTANG: 1 = scanline effect
+	input				regs_by_line,		// WonderTANG: 1 = screen registers change between two lines
 
 	input				ext_cmd_wr,			//	geo3d: external command register write
 	input		[5:0]	ext_cmd_num,
@@ -383,6 +384,7 @@ module vdp (
 	vdp_timing_control u_timing_control (
 		.reset_n									( reset_n									),
 		.clk										( clk										),
+		.regs_by_line								( regs_by_line								),
 		.line_hold									( line_hold									),
 		.line_end									( line_end									),
 		.line_park									( line_park									),

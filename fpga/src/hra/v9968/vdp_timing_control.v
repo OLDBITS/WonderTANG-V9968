@@ -105,6 +105,7 @@ module vdp_timing_control (
 	output				sprite_overmap,
 	output		[4:0]	sprite_overmap_id,
 
+	input				regs_by_line,		// WonderTANG: quasi static
 	input				reg_50hz_mode,
 	input				reg_212lines_mode,
 	input				reg_interlace_mode,
@@ -164,6 +165,25 @@ module vdp_timing_control (
 	assign status_vsync		= w_status_vsync;
 
 	// --------------------------------------------------------------------
+	//	WonderTANG: R#1 BL, R#2, R#23, R#26 and R#27 reach the picture between two lines
+	//	(regs_by_line = 1) or at once, as in the original core (0)
+	// --------------------------------------------------------------------
+	reg		[7:0]   	ff_reg_vertical_offset;
+	reg		[2:0]   	ff_reg_horizontal_offset_l;
+	reg		[8:3]   	ff_reg_horizontal_offset_h;
+	reg		[17:10] 	ff_reg_pattern_name_table_base;
+	reg		        	ff_reg_display_on;
+	always @( posedge clk ) begin
+		if( !reset_n || !regs_by_line || line_end ) begin
+			ff_reg_vertical_offset <= reg_vertical_offset;
+			ff_reg_horizontal_offset_l <= reg_horizontal_offset_l;
+			ff_reg_horizontal_offset_h <= reg_horizontal_offset_h;
+			ff_reg_pattern_name_table_base <= reg_pattern_name_table_base;
+			ff_reg_display_on <= reg_display_on;
+		end
+	end
+
+	// --------------------------------------------------------------------
 	//	Synchronous Signal Generator
 	// --------------------------------------------------------------------
 	vdp_timing_control_ssg u_ssg (
@@ -187,15 +207,15 @@ module vdp_timing_control (
 		.intr_frame									( intr_frame								),
 		.clear_line_interrupt						( clear_line_interrupt						),
 		.pre_vram_refresh							( pre_vram_refresh							),
-		.reg_display_on								( reg_display_on							),
+		.reg_display_on								( ff_reg_display_on							),
 		.reg_50hz_mode								( reg_50hz_mode								),
 		.reg_212lines_mode							( reg_212lines_mode							),
 		.reg_interlace_mode							( reg_interlace_mode						),
 		.reg_display_adjust							( reg_display_adjust						),
 		.reg_interrupt_line							( reg_interrupt_line						),
-		.reg_vertical_offset						( reg_vertical_offset						),
-		.reg_horizontal_offset_l					( reg_horizontal_offset_l					),
-		.reg_horizontal_offset_h					( reg_horizontal_offset_h					),
+		.reg_vertical_offset						( ff_reg_vertical_offset						),
+		.reg_horizontal_offset_l					( ff_reg_horizontal_offset_l					),
+		.reg_horizontal_offset_h					( ff_reg_horizontal_offset_h					),
 		.reg_interleaving_mode						( reg_interleaving_mode						),
 		.reg_flat_interlace_mode					( reg_flat_interlace_mode					),
 		.reg_blink_period							( reg_blink_period							),
@@ -235,8 +255,8 @@ module vdp_timing_control (
 		.screen_mode								( screen_mode								),
 		.horizontal_offset_l						( w_horizontal_offset_l						),
 		.reg_screen_mode							( reg_screen_mode							),
-		.reg_display_on								( reg_display_on							),
-		.reg_pattern_name_table_base				( reg_pattern_name_table_base				),
+		.reg_display_on								( ff_reg_display_on							),
+		.reg_pattern_name_table_base				( ff_reg_pattern_name_table_base				),
 		.reg_color_table_base						( reg_color_table_base						),
 		.reg_pattern_generator_table_base			( reg_pattern_generator_table_base			),
 		.reg_text_back_color						( reg_text_back_color						),
@@ -277,7 +297,7 @@ module vdp_timing_control (
 		.sprite_overmap								( sprite_overmap							),
 		.sprite_overmap_id							( sprite_overmap_id							),
 		.reg_screen_mode							( reg_screen_mode							),
-		.reg_display_on								( reg_display_on							),
+		.reg_display_on								( ff_reg_display_on							),
 		.reg_color0_opaque							( reg_color0_opaque							),
 		.reg_sprite_magify							( reg_sprite_magify							),
 		.reg_sprite_16x16							( reg_sprite_16x16							),

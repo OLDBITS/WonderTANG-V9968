@@ -13,14 +13,16 @@
 //   3: extra clocks over 40 lines, no line_park
 //   Modes 1 and 2 remove a large error at once: a blank line is repeated (line_park).
 module wt_frame_sync #(
-	parameter signed [22:0]	REF_INTA	= 23'sd5430,	// core F -> acknowledge, when aligned
+	parameter signed [22:0]	REF_INTA	= 23'sd5426,	// core F -> acknowledge, when aligned
 	parameter signed [22:0]	REF_POLL	= 23'sd7300,	// core F -> status read, when aligned
+	parameter signed [22:0]	LATE		= 23'sd800,		// about 200 VDP cycles
 	parameter signed [19:0]	FREE		= 20'sd384		// clocks per frame when enable = 0
 ) (
 	input				clk,
 	input				reset_n,
 	input				enable,
 	input		[1:0]	mode,
+	input		[1:0]	late,				// quasi static: the core runs late * LATE clocks later
 	input		[9:0]	v_count,			// core half line
 	input				line_parked,		// pulse, together with line_end
 	output reg			line_park,			// repeat the blank line
@@ -34,6 +36,11 @@ module wt_frame_sync #(
 	output reg	[7:0]	line_hold,			// 36 + 6k', clocks added to this core line
 	output		[1:0]	state				// 0: no source, 1: acquiring, 2: locked (INTA), 3: locked (status)
 );
+	reg	signed	[22:0]	ff_ref_inta, ff_ref_poll;
+	always @( posedge clk ) begin
+		ff_ref_inta <= REF_INTA - ( late[1] ? ( LATE <<< 1 ) : late[0] ? LATE : 23'sd0 );
+		ff_ref_poll <= REF_POLL - ( late[1] ? ( LATE <<< 1 ) : late[0] ? LATE : 23'sd0 );
+	end
 	localparam [20:0]			C_MIN_FRAME	= 21'd1000000;	// a second F in the same frame is ignored
 	localparam signed [22:0]	C_FAR		= 23'sd5500;	// one line
 
@@ -97,11 +104,11 @@ module wt_frame_sync #(
 				ff_inta_seen <= 1'b0;
 				if( st_data[7] && ff_warm == 2'd2 ) begin
 					if( ff_inta_seen ) begin
-						ff_m_valid <= 1'b1;  ff_m_err <= ff_inta_pos - REF_INTA;
+						ff_m_valid <= 1'b1;  ff_m_err <= ff_inta_pos - ff_ref_inta;
 						ff_inta_age <= 7'd0;  ff_src_age <= 7'd0;  ff_src_inta <= 1'b1;
 					end
 					else if( ff_inta_age == 7'd127 ) begin
-						ff_m_valid <= 1'b1;  ff_m_err <= ff_pos - REF_POLL;
+						ff_m_valid <= 1'b1;  ff_m_err <= ff_pos - ff_ref_poll;
 						ff_src_age <= 7'd0;  ff_src_inta <= 1'b0;
 					end
 				end

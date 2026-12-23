@@ -1,0 +1,19 @@
+Setup: 0 violated endpoints
+Hold: 0 violated endpoints
+Negative TNS: none
+slot_rd_n      pin 15  ['in'] ok
+slot_wr_n      pin 16  ['in'] ok
+slot_wait      pin 42  ['out'] ok
+slot_intr      pin 73  ['out'] ok
+slot_data_dir  pin 52  ['out'] ok
+slot_busdir_n  pin 74  ['out'] ok
+slot_d[0]      pin 48  ['in'] ok
+slot_d[1]      pin 56  ['in'] ok
+slot_d[2]      pin 54  ['in'] ok
+slot_d[3]      pin 79  ['in'] ok
+slot_d[4]      pin 72  ['in'] ok
+slot_d[5]      pin 71  ['in'] ok
+slot_d[6]      pin 51  ['in'] ok
+slot_d[7]      pin 55  ['in'] ok
+unexpected ports: none
+RESULT: PASSED

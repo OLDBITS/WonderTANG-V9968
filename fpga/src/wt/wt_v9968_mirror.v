@@ -124,20 +124,22 @@ module wt_v9968_mirror (
 
 	// --------------------------------------------------------------------
 	//	Power on in mode 2. S2 steps through the modes, RESET keeps the mode.
-	//	0: no sync  1: sync, HDMI corrected by a whole blank line, rarely
-	//	2: sync, HDMI corrected by a few pixels of one blank line  3: as 2, no scanline
+	//	All synchronized, with scanlines. 1: screen registers change at once
+	//	3, 2, 0: they change between two lines, core 0, 200 and 400 VDP cycles later
 	// --------------------------------------------------------------------
 	wire	[1:0]	ff_mode;		// clk28m, changes only with S2
 	// clk85m side: the loop restarts whenever the mode changes
 	reg		[1:0]	ff_mode_a = 2'd2, ff_mode_b = 2'd2, ff_mode_c = 2'd2;
 	reg				ff_sync_en = 1'b0;
-	reg				ff_scanline = 1'b1;
+	reg				ff_by_line = 1'b1;
+	reg		[1:0]	ff_late = 2'd1;
 	always @( posedge clk85m ) begin
 		ff_mode_a  <= ff_mode;
 		ff_mode_b  <= ff_mode_a;
 		if( ff_mode_b == ff_mode_a ) ff_mode_c <= ff_mode_b;
-		ff_sync_en <= ( ff_mode_c == ff_mode_b ) && ff_mode_c != 2'd0;
-		ff_scanline <= ff_mode_c != 2'd3;
+		ff_sync_en <= ff_mode_c == ff_mode_b;
+		ff_by_line <= ff_mode_c != 2'd1;
+		ff_late    <= ff_mode_c == 2'd2 ? 2'd1 : ff_mode_c == 2'd0 ? 2'd2 : 2'd0;
 	end
 
 	// --------------------------------------------------------------------
@@ -217,6 +219,7 @@ module wt_v9968_mirror (
 		.reset_n			( reset_n3					),
 		.enable				( ff_sync_en				),
 		.mode				( 2'd1						),
+		.late				( ff_late					),
 		.v_count			( w_sync_v_count			),
 		.line_park			( w_line_park				),
 		.line_parked		( w_line_parked				),
@@ -309,7 +312,8 @@ module wt_v9968_mirror (
 		.ext_cmd_fill_span	( w_geo_cmd_fill_span		),
 		.ext_cmd_ce			( w_geo_cmd_ce				),
 		.force_highspeed	( 1'b1						),
-		.scanline			( ff_scanline				),
+		.scanline			( 1'b1						),
+		.regs_by_line		( ff_by_line				),
 		.line_hold			( w_line_hold				),
 		.line_end			( w_line_end				),
 		.line_park			( w_line_park				),
@@ -342,7 +346,7 @@ module wt_v9968_mirror (
 		.video_hs			( w_video_hs				),
 		.video_vs			( w_video_vs				),
 		.half_line			( w_interlace & ff_sync_en	),
-		.fine				( ff_mode[1]				),
+		.fine				( 1'b1						),
 		.video_r			( w_video_r					),
 		.video_g			( w_video_g					),
 		.video_b			( w_video_b					),

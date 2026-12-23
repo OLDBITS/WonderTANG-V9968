@@ -1,4 +1,4 @@
-// wt_diag.v - starts in mode 2, no marker. S2 shows the marker for 5 seconds and steps through modes 0 to 3, the marker shows the mode and the history of the last sync mode (1 to 3).
+// wt_diag.v - starts in mode 2, no marker. S2 shows the marker for 5 seconds and steps through modes 0 to 3, the marker shows the mode and the history of that mode.
 module wt_diag (
 	input				clk28m,
 	input				button,			// 1: pressed
@@ -40,17 +40,17 @@ module wt_diag (
 	end
 
 	reg		[1:0]	ff_state_a, ff_state_b, ff_dig_mode, ff_sq_state;
-	// ---- what happened in the last mode 1 to 3; kept after going back to mode 0 ----
+	// ---- what happened in this mode, all four are synchronized ----
 	reg				ff_used = 1'b0, ff_lk = 1'b0;
 	reg		[1:0]	ff_mode_d = 2'd0, ff_drops = 2'd0, ff_best = 2'd0, ff_state_c = 2'd0;
 	always @( posedge clk28m ) begin
 		ff_mode_d	<= mode;
 		ff_lk		<= hdmi_locked;
 		ff_state_c	<= ff_state_b;
-		if( mode != 2'd0 && mode != ff_mode_d ) begin
+		if( mode != ff_mode_d ) begin
 			ff_used <= 1'b1;  ff_drops <= 2'd0;  ff_best <= 2'd0;
 		end
-		else if( mode != 2'd0 ) begin
+		else begin
 			if( ff_lk && !hdmi_locked && ff_drops != 2'd3 ) ff_drops <= ff_drops + 2'd1;
 			if( ff_state_c == ff_state_b && !ff_best[1] && ff_state_b != 2'd0 ) ff_best <= ff_state_b;
 		end
